@@ -203,20 +203,21 @@ public class JoinListener implements Listener {
                     Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + joinName + "] does not have a UUID in Xenforo!");
                     needsUpdate = true;
                     xfHasUuid = false;
-                    statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ?", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
+                    // The name only links an account nobody is linked to yet, so a player can never take over someone else's
+                    statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ? AND (" + xfUuidColumn + " IS NULL OR " + xfUuidColumn + " = '')", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
                     statement.setString(1, playerName);
                     results = statement.executeQuery();
                 }
 
                 if (!results.first() && !results.next()) {
-                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + playerName + "] does not exist in Xenforo!");
-                } else {
-                    results.first();
-                    xfUserId = results.getInt("user_id");
-                    xfGroups = results.getString(xfGroupColumn);
-                    currXfUsername = results.getString(xfUsernameColumn);
-                    currTextureId = results.getString(xfTextureIdColumn);
+                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + playerName + "] has no account in Xenforo, or the account with that name is linked to another player!");
+                    return;
                 }
+                results.first();
+                xfUserId = results.getInt("user_id");
+                xfGroups = results.getString(xfGroupColumn);
+                currXfUsername = results.getString(xfUsernameColumn);
+                currTextureId = results.getString(xfTextureIdColumn);
                 results.close();
 
                 // Username

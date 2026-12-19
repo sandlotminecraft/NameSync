@@ -108,6 +108,7 @@ public class JoinListener implements Listener {
             UUID playerUuid = null;
             String playerXuid = "";
             String playerTextureId = "";
+            String linkedBedrockUuid = "";
             boolean isBedrockPlayer = false;
 			Player player = event.getPlayer();
             playerName = player.getName();
@@ -139,6 +140,10 @@ public class JoinListener implements Listener {
                 }
 
             }
+            // Their forum account may still hold the UUID they had before linking
+            if (fp != null && fp.isLinked()) {
+                linkedBedrockUuid = fp.getJavaUniqueId().toString();
+            }
             if (!NameSyncApi.containsUUID(playerUuid)) {
                 NameSyncApi.addUUID(player);
             } else if (!NameSyncApi.nameFromUUID(playerUuid).equals(player.getName())) {
@@ -159,8 +164,9 @@ public class JoinListener implements Listener {
             UUID uuid = playerUuid;
             String xuid = playerXuid;
             String textureId = playerTextureId;
+            String bedrockUuid = linkedBedrockUuid;
             boolean bedrock = isBedrockPlayer;
-            queue(name, () -> syncForum(joinName, name, uuid, xuid, textureId, bedrock, vip, helper, moderator, elder));
+            queue(name, () -> syncForum(joinName, name, uuid, bedrockUuid, xuid, textureId, bedrock, vip, helper, moderator, elder));
         }, 5L);
     }
 
@@ -177,7 +183,7 @@ public class JoinListener implements Listener {
     }
 
     /** Runs on the forum queue, so it must not touch the player or the world. */
-    private void syncForum(String joinName, String playerName, UUID playerUuid, String playerXuid, String playerTextureId,
+    private void syncForum(String joinName, String playerName, UUID playerUuid, String linkedBedrockUuid, String playerXuid, String playerTextureId,
                            boolean isBedrockPlayer, boolean vip, boolean helper, boolean moderator, boolean elder) {
             try (Connection connection = connect()) {
 
@@ -203,14 +209,15 @@ public class JoinListener implements Listener {
                     Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + joinName + "] does not have a UUID in Xenforo!");
                     needsUpdate = true;
                     xfHasUuid = false;
-                    // The name only links an account nobody is linked to yet, so a player can never take over someone else's
-                    statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ? AND (" + xfUuidColumn + " IS NULL OR " + xfUuidColumn + " = '')", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
+                    // The name must not take an account that is linked to someone else
+                    statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ? AND (" + xfUuidColumn + " IS NULL OR " + xfUuidColumn + " IN ('', ?))", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
                     statement.setString(1, playerName);
+                    statement.setString(2, linkedBedrockUuid);
                     results = statement.executeQuery();
                 }
 
                 if (!results.first() && !results.next()) {
-                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + playerName + "] has no account in Xenforo, or the account with that name is linked to another player!");
+                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] No unlinked account in Xenforo for player [" + playerName + "]: none has that name, or it is linked to a different UUID!");
                     return;
                 }
                 results.first();

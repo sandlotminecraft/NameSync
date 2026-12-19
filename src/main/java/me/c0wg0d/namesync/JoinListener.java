@@ -1,6 +1,9 @@
 package me.c0wg0d.namesync;
 
 import java.sql.*;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -157,6 +160,18 @@ public class JoinListener implements Listener {
         }, 5L);
     }
 
+    /** Adds or removes one ID in a comma-separated list. Compares whole IDs, so 4 never matches part of 24. */
+    static String setGroup(String groups, String groupId, boolean member) {
+        Set<String> ids = new LinkedHashSet<>(Arrays.asList(groups.split(",")));
+        ids.remove("");
+        if (member) {
+            ids.add(groupId);
+        } else {
+            ids.remove(groupId);
+        }
+        return String.join(",", ids);
+    }
+
     /** Runs on the forum queue, so it must not touch the player or the world. */
     private void syncForum(String joinName, String playerName, UUID playerUuid, String playerXuid, String playerTextureId,
                            boolean isBedrockPlayer, boolean vip, boolean helper, boolean moderator, boolean elder) {
@@ -210,112 +225,13 @@ public class JoinListener implements Listener {
                     needsUpdate = true;
                 }
 
-                // VIP
-                String vipGroupId = settings.getConfig().getString("groups.vip");
-
-                if (vip) {
-                    if (!xfGroups.contains(vipGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.isEmpty()) {
-                            xfGroups = vipGroupId;
-                        } else {
-                            xfGroups += "," + vipGroupId;
-                        }
-                    }
-                } else {
-                    // Also check if we need to remove the group from xenforo
-                    if (xfGroups.contains(vipGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.contains(",")) {
-                            xfGroups = xfGroups.replace(vipGroupId + ",", "");
-                            xfGroups = xfGroups.replace("," + vipGroupId, "");
-                        } else {
-                            xfGroups = xfGroups.replace(vipGroupId, "");
-                        }
-                    }
-                }
-
-                // Helper
-                String helperGroupId = settings.getConfig().getString("groups.helper");
-
-                if (helper) {
-                    if (!xfGroups.contains(helperGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.isEmpty()) {
-                            xfGroups = helperGroupId;
-                        } else {
-                            xfGroups += "," + helperGroupId;
-                        }
-                    }
-                } else {
-                    // Also check if we need to remove the group from xenforo
-                    if (xfGroups.contains(helperGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.contains(",")) {
-                            xfGroups = xfGroups.replace(helperGroupId + ",", "");
-                            xfGroups = xfGroups.replace("," + helperGroupId, "");
-                        } else {
-                            xfGroups = xfGroups.replace(helperGroupId, "");
-                        }
-                    }
-                }
-
-                // Moderator
-                String moderatorGroupId = settings.getConfig().getString("groups.moderator");
-
-                if (moderator) {
-                    if (!xfGroups.contains(moderatorGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.isEmpty()) {
-                            xfGroups = moderatorGroupId;
-                        } else {
-                            xfGroups += "," + moderatorGroupId;
-                        }
-                    }
-                } else {
-                    // Also check if we need to remove the group from xenforo
-                    if (xfGroups.contains(moderatorGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.contains(",")) {
-                            xfGroups = xfGroups.replace(moderatorGroupId + ",", "");
-                            xfGroups = xfGroups.replace("," + moderatorGroupId, "");
-                        } else {
-                            xfGroups = xfGroups.replace(moderatorGroupId, "");
-                        }
-                    }
-                }
-
-                // Elder
-                String elderGroupId = settings.getConfig().getString("groups.elder");
-
-                if (elder) {
-                    if (!xfGroups.contains(elderGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.isEmpty()) {
-                            xfGroups = elderGroupId;
-                        } else {
-                            xfGroups += "," + elderGroupId;
-                        }
-                    }
-                } else {
-                    // Also check if we need to remove the group from xenforo
-                    if (xfGroups.contains(elderGroupId)) {
-                        needsUpdate = true;
-
-                        if (xfGroups.contains(",")) {
-                            xfGroups = xfGroups.replace(elderGroupId + ",", "");
-                            xfGroups = xfGroups.replace("," + elderGroupId, "");
-                        } else {
-                            xfGroups = xfGroups.replace(elderGroupId, "");
-                        }
-                    }
+                String newGroups = setGroup(xfGroups, settings.getConfig().getString("groups.vip"), vip);
+                newGroups = setGroup(newGroups, settings.getConfig().getString("groups.helper"), helper);
+                newGroups = setGroup(newGroups, settings.getConfig().getString("groups.moderator"), moderator);
+                newGroups = setGroup(newGroups, settings.getConfig().getString("groups.elder"), elder);
+                if (!newGroups.equals(xfGroups)) {
+                    needsUpdate = true;
+                    xfGroups = newGroups;
                 }
 
                 // Update the user in Xenforo
@@ -346,10 +262,11 @@ public class JoinListener implements Listener {
                     if (isBedrockPlayer) {
                         update.setString(3, playerXuid);
                         // Keep the last known skin if this one has not arrived yet
-                        update.setString(4, playerTextureId.isEmpty() ? ForumAvatar.ownSkin(currTextureId) : playerTextureId);
+                        String storedTextureId = playerTextureId.isEmpty() ? ForumAvatar.ownSkin(currTextureId) : playerTextureId;
+                        update.setString(4, storedTextureId);
 						update.setString(5, playerName);
 						update.setString(6, xfHasUuid ? playerUuid.toString() : playerName);
-                        Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Setting Texture ID to [" + playerTextureId + "] for player [" + playerName + "] with XUID [" + playerXuid + "]");
+                        Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Setting Texture ID to [" + storedTextureId + "] for player [" + playerName + "] with XUID [" + playerXuid + "]");
                     }
 
                     Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Setting Xenforo groups to [" + xfGroups + "] for player [" + playerName + "] with UUID [" + playerUuid.toString() + "]");

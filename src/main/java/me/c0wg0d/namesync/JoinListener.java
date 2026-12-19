@@ -2,6 +2,9 @@ package me.c0wg0d.namesync;
 
 import java.sql.*;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
@@ -26,6 +29,38 @@ public class JoinListener implements Listener {
     private SettingsManager settings = SettingsManager.getInstance();
     public static Permission perms = null;
 
+    // All forum DB work runs here, off the server thread. One thread, so updates for a player stay in order.
+    private final ExecutorService forumQueue = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "NameSync forum sync");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private void queue(String playerName, Runnable task) {
+        if (forumQueue.isShutdown()) {
+            return;
+        }
+        forumQueue.execute(() -> {
+            try {
+                task.run();
+            } catch (RuntimeException ex) {
+                Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Forum sync failed for player [" + playerName + "]", ex);
+            }
+        });
+    }
+
+    /** Let queued updates finish on shutdown, but do not hold the shutdown up for long. */
+    void close() {
+        forumQueue.shutdown();
+        try {
+            if (!forumQueue.awaitTermination(10, TimeUnit.SECONDS)) {
+                Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Dropped " + forumQueue.shutdownNow().size() + " queued forum updates at shutdown");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /**
      * A Bedrock skin often arrives after the join below has run, so also update the avatar when it does.
      * Floodgate fires this from its own threads.
@@ -38,7 +73,7 @@ public class JoinListener implements Listener {
         }
         UUID uuid = fp.getCorrectUniqueId();
         String textureId = ForumAvatar.ownSkinFromValue(event.newSkin().value());
-        Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+        queue(fp.getCorrectUsername(), () -> {
             try (Connection connection = connect()) {
                 if (ForumAvatar.updateBedrock(connection, settings.getConfig().getString("xenforo.user_table"),
                         settings.getConfig().getString("xenforo.uuid_column"), settings.getConfig().getString("xenforo.texture_id_column"),
@@ -57,7 +92,7 @@ public class JoinListener implements Listener {
         String user = settings.getConfig().getString("mysql.user");
         String password = settings.getConfig().getString("mysql.password");
         String database = settings.getConfig().getString("mysql.database");
-        // The join sync runs on the server thread, so bound how long an unreachable forum DB can stall it
+        // Bound how long an unreachable forum DB can hold up the queue
         String url = "jdbc:mysql://" + host + ":" + port + "/" + database + "?connectTimeout=3000&socketTimeout=3000";
         return DriverManager.getConnection(url, user, password);
     }
@@ -104,8 +139,28 @@ public class JoinListener implements Listener {
             }
 
 
-            try {
-                Connection connection = connect();
+            RegisteredServiceProvider<Permission> rsp = Bukkit.getServer().getServicesManager().getRegistration(Permission.class);
+            perms = rsp.getProvider();
+            boolean vip = perms.playerInGroup(player, "vip");
+            boolean helper = perms.playerInGroup(player, "helper");
+            boolean moderator = perms.playerInGroup(player, "moderator");
+            boolean elder = perms.playerInGroup(player, "elder");
+
+            // Everything that needs the server is read above; only the forum DB work is queued
+            String joinName = player.getName();
+            String name = playerName;
+            UUID uuid = playerUuid;
+            String xuid = playerXuid;
+            String textureId = playerTextureId;
+            boolean bedrock = isBedrockPlayer;
+            queue(name, () -> syncForum(joinName, name, uuid, xuid, textureId, bedrock, vip, helper, moderator, elder));
+        }, 5L);
+    }
+
+    /** Runs on the forum queue, so it must not touch the player or the world. */
+    private void syncForum(String joinName, String playerName, UUID playerUuid, String playerXuid, String playerTextureId,
+                           boolean isBedrockPlayer, boolean vip, boolean helper, boolean moderator, boolean elder) {
+            try (Connection connection = connect()) {
 
                 String xfUserTable = settings.getConfig().getString("xenforo.user_table");
                 String xfUsernameColumn = settings.getConfig().getString("xenforo.username_column");
@@ -126,11 +181,11 @@ public class JoinListener implements Listener {
                 boolean needsUpdate = false;
 
                 if (!results.first() && !results.next()) {
-                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + player.getName() + "] does not have a UUID in Xenforo!");
+                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + joinName + "] does not have a UUID in Xenforo!");
                     needsUpdate = true;
                     xfHasUuid = false;
                     statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ?", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
-                    statement.setString(1, player.getName());
+                    statement.setString(1, joinName);
                     results = statement.executeQuery();
                 }
 
@@ -144,8 +199,6 @@ public class JoinListener implements Listener {
                     currTextureId = results.getString(xfTextureIdColumn);
                 }
                 results.close();
-                RegisteredServiceProvider<Permission> rsp = Bukkit.getServer().getServicesManager().getRegistration(Permission.class);
-                perms = rsp.getProvider();
 
                 // Username
                 if (currXfUsername != playerName) {
@@ -160,7 +213,7 @@ public class JoinListener implements Listener {
                 // VIP
                 String vipGroupId = settings.getConfig().getString("groups.vip");
 
-                if (perms.playerInGroup(player.getPlayer(), "vip")) {
+                if (vip) {
                     if (!xfGroups.contains(vipGroupId)) {
                         needsUpdate = true;
 
@@ -187,7 +240,7 @@ public class JoinListener implements Listener {
                 // Helper
                 String helperGroupId = settings.getConfig().getString("groups.helper");
 
-                if (perms.playerInGroup(player.getPlayer(), "helper")) {
+                if (helper) {
                     if (!xfGroups.contains(helperGroupId)) {
                         needsUpdate = true;
 
@@ -214,7 +267,7 @@ public class JoinListener implements Listener {
                 // Moderator
                 String moderatorGroupId = settings.getConfig().getString("groups.moderator");
 
-                if (perms.playerInGroup(player.getPlayer(), "moderator")) {
+                if (moderator) {
                     if (!xfGroups.contains(moderatorGroupId)) {
                         needsUpdate = true;
 
@@ -241,7 +294,7 @@ public class JoinListener implements Listener {
                 // Elder
                 String elderGroupId = settings.getConfig().getString("groups.elder");
 
-                if (perms.playerInGroup(player.getPlayer(), "elder")) {
+                if (elder) {
                     if (!xfGroups.contains(elderGroupId)) {
                         needsUpdate = true;
 
@@ -317,6 +370,5 @@ public class JoinListener implements Listener {
             } catch (SQLException ex) {
                 ex.printStackTrace();
             }
-        }, 5L);
     }
 }

@@ -16,6 +16,7 @@ public class NameSync extends JavaPlugin {
 	private File cachedUUIDFile;
 	private static NameSync plugin;
 	public Logger logger;
+	private JoinListener joinListener;
 
     private SettingsManager settings = SettingsManager.getInstance();
 
@@ -31,7 +32,7 @@ public class NameSync extends JavaPlugin {
 		this.logger = this.getLogger();
 		this.playerDataFolder = new File(Bukkit.getWorlds().get(0).getWorldFolder().getPath(), "playerdata");
 		this.cachedUUIDFile = new File(this.getDataFolder(), "uuids.dat");
-		JoinListener joinListener = new JoinListener();
+		joinListener = new JoinListener();
 		Bukkit.getPluginManager().registerEvents(joinListener, this);
 		FloodgateApi.getInstance().getEventBus().subscribe(SkinApplyEvent.class, joinListener::onBedrockSkin);
 		NameSyncApi.loadUUIDS(this, this.cachedUUIDFile, this.playerDataFolder.listFiles());
@@ -50,6 +51,9 @@ public class NameSync extends JavaPlugin {
 	public void onDisable()
 	{
 		NameSyncApi.saveData(this.cachedUUIDFile);
+		if (joinListener != null) {
+			joinListener.close();
+		}
 
 		try { //using a try catch to catch connection errors (like wrong sql password...)
 			if(connection!=null && !connection.isClosed()){ //checking if connection isn't null to

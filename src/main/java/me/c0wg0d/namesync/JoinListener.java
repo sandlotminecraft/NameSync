@@ -133,6 +133,10 @@ public class JoinListener implements Listener {
                 if (!prefix.isEmpty() && playerName.startsWith(prefix)) {
                     playerName = playerName.substring(prefix.length());
                 }
+                // The forum keeps the spaces of a gamertag, which Floodgate replaces with underscores in game
+                if (fp.getUsername().contains(" ")) {
+                    playerName = fp.getUsername();
+                }
 
             }
             if (!NameSyncApi.containsUUID(playerUuid)) {
@@ -200,7 +204,7 @@ public class JoinListener implements Listener {
                     needsUpdate = true;
                     xfHasUuid = false;
                     statement = connection.prepareStatement("SELECT * FROM " + xfUserTable + " WHERE " + xfUsernameColumn + " = ?", ResultSet.TYPE_SCROLL_SENSITIVE, ResultSet.CONCUR_UPDATABLE);
-                    statement.setString(1, joinName);
+                    statement.setString(1, playerName);
                     results = statement.executeQuery();
                 }
 

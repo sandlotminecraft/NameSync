@@ -18,12 +18,49 @@ import org.bukkit.plugin.RegisteredServiceProvider;
 
 import org.bukkit.profile.PlayerTextures;
 import org.geysermc.floodgate.api.FloodgateApi;
+import org.geysermc.floodgate.api.event.skin.SkinApplyEvent;
 import org.geysermc.floodgate.api.player.FloodgatePlayer;
 
 public class JoinListener implements Listener {
     private Plugin plugin = Bukkit.getPluginManager().getPlugin("NameSync");
     private SettingsManager settings = SettingsManager.getInstance();
     public static Permission perms = null;
+
+    /**
+     * A Bedrock skin often arrives after the join below has run, so also update the avatar when it does.
+     * Floodgate fires this from its own threads.
+     */
+    void onBedrockSkin(SkinApplyEvent event) {
+        FloodgatePlayer fp = event.player();
+        // A linked player's avatar follows their Java account
+        if (fp.isLinked()) {
+            return;
+        }
+        UUID uuid = fp.getCorrectUniqueId();
+        String textureId = ForumAvatar.ownSkinFromValue(event.newSkin().value());
+        Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+            try (Connection connection = connect()) {
+                if (ForumAvatar.updateBedrock(connection, settings.getConfig().getString("xenforo.user_table"),
+                        settings.getConfig().getString("xenforo.uuid_column"), settings.getConfig().getString("xenforo.texture_id_column"),
+                        uuid, textureId)) {
+                    Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Updated forum avatar from the Bedrock skin of [" + fp.getCorrectUsername() + "]");
+                }
+            } catch (SQLException ex) {
+                Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Could not update forum avatar for player [" + fp.getCorrectUsername() + "]: " + ex.getMessage());
+            }
+        });
+    }
+
+    private Connection connect() throws SQLException {
+        String host = settings.getConfig().getString("mysql.host");
+        String port = settings.getConfig().getString("mysql.port");
+        String user = settings.getConfig().getString("mysql.user");
+        String password = settings.getConfig().getString("mysql.password");
+        String database = settings.getConfig().getString("mysql.database");
+        // The join sync runs on the server thread, so bound how long an unreachable forum DB can stall it
+        String url = "jdbc:mysql://" + host + ":" + port + "/" + database + "?connectTimeout=3000&socketTimeout=3000";
+        return DriverManager.getConnection(url, user, password);
+    }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onLogin(PlayerJoinEvent event) {
@@ -42,7 +79,7 @@ public class JoinListener implements Listener {
 			PlayerTextures textures = profile.getTextures();
 			if (profile.hasTextures() && textures.getSkin() != null) {
 				String skinUrl = textures.getSkin().toString();
-				playerTextureId = skinUrl.substring(skinUrl.lastIndexOf('/') + 1);
+				playerTextureId = ForumAvatar.ownSkin(skinUrl.substring(skinUrl.lastIndexOf('/') + 1));
 			}
 
             FloodgateApi api = FloodgateApi.getInstance();
@@ -68,14 +105,7 @@ public class JoinListener implements Listener {
 
 
             try {
-                String host = settings.getConfig().getString("mysql.host");
-                String port = settings.getConfig().getString("mysql.port");
-                String user = settings.getConfig().getString("mysql.user");
-                String password = settings.getConfig().getString("mysql.password");
-                String database = settings.getConfig().getString("mysql.database");
-                // This runs on the server thread, so bound how long an unreachable forum DB can stall it
-                String url = "jdbc:mysql://" + host + ":" + port + "/" + database + "?connectTimeout=3000&socketTimeout=3000";
-                Connection connection = DriverManager.getConnection(url, user, password);
+                Connection connection = connect();
 
                 String xfUserTable = settings.getConfig().getString("xenforo.user_table");
                 String xfUsernameColumn = settings.getConfig().getString("xenforo.username_column");
@@ -91,6 +121,7 @@ public class JoinListener implements Listener {
                 String xfGroups = "";
                 String currXfUsername = "";
                 String currTextureId = "";
+                int xfUserId = 0;
                 boolean xfHasUuid = true;
                 boolean needsUpdate = false;
 
@@ -107,6 +138,7 @@ public class JoinListener implements Listener {
                     Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Player [" + playerName + "] does not exist in Xenforo!");
                 } else {
                     results.first();
+                    xfUserId = results.getInt("user_id");
                     xfGroups = results.getString(xfGroupColumn);
                     currXfUsername = results.getString(xfUsernameColumn);
                     currTextureId = results.getString(xfTextureIdColumn);
@@ -260,7 +292,8 @@ public class JoinListener implements Listener {
 
                     if (isBedrockPlayer) {
                         update.setString(3, playerXuid);
-                        update.setString(4, playerTextureId);
+                        // Keep the last known skin if this one has not arrived yet
+                        update.setString(4, playerTextureId.isEmpty() ? ForumAvatar.ownSkin(currTextureId) : playerTextureId);
 						update.setString(5, playerName);
 						update.setString(6, xfHasUuid ? playerUuid.toString() : playerName);
                         Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Setting Texture ID to [" + playerTextureId + "] for player [" + playerName + "] with XUID [" + playerXuid + "]");
@@ -270,6 +303,15 @@ public class JoinListener implements Listener {
 
                     update.executeUpdate();
                     update.close();
+                }
+
+                // Separate from the update above, so an avatar problem cannot stop the name and group sync
+                try {
+                    if (ForumAvatar.update(connection, xfUserTable, xfUserId, ForumAvatar.value(playerUuid, playerTextureId))) {
+                        Bukkit.getServer().getLogger().log(Level.INFO, "[NameSync] Updated forum avatar for player [" + playerName + "]");
+                    }
+                } catch (SQLException ex) {
+                    Bukkit.getServer().getLogger().log(Level.WARNING, "[NameSync] Could not update forum avatar for player [" + playerName + "]: " + ex.getMessage());
                 }
 
             } catch (SQLException ex) {

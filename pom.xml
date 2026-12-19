@@ -6,7 +6,7 @@
 
     <groupId>me.c0wg0d</groupId>
     <artifactId>NameSync</artifactId>
-    <version>1.3-sandlot.3</version>
+    <version>1.3-sandlot.4</version>
     <packaging>jar</packaging>
 
     <name>NameSync</name>
@@ -29,6 +29,10 @@
         <repository>
             <id>opencollab-snapshot</id>
             <url>https://repo.opencollab.dev/maven-snapshots</url>
+        </repository>
+        <repository>
+            <id>opencollab-release</id>
+            <url>https://repo.opencollab.dev/maven-releases</url>
         </repository>
     </repositories>
 
@@ -54,7 +58,7 @@
         <dependency>
             <groupId>org.geysermc.floodgate</groupId>
             <artifactId>api</artifactId>
-            <version>2.2.0-SNAPSHOT</version>
+            <version>2.2.5-SNAPSHOT</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>

@@ -7,6 +7,8 @@ import java.util.logging.Logger;
 
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.geysermc.floodgate.api.FloodgateApi;
+import org.geysermc.floodgate.api.event.skin.SkinApplyEvent;
 
 public class NameSync extends JavaPlugin {
 
@@ -29,7 +31,9 @@ public class NameSync extends JavaPlugin {
 		this.logger = this.getLogger();
 		this.playerDataFolder = new File(Bukkit.getWorlds().get(0).getWorldFolder().getPath(), "playerdata");
 		this.cachedUUIDFile = new File(this.getDataFolder(), "uuids.dat");
-		Bukkit.getPluginManager().registerEvents(new JoinListener(), this);
+		JoinListener joinListener = new JoinListener();
+		Bukkit.getPluginManager().registerEvents(joinListener, this);
+		FloodgateApi.getInstance().getEventBus().subscribe(SkinApplyEvent.class, joinListener::onBedrockSkin);
 		NameSyncApi.loadUUIDS(this, this.cachedUUIDFile, this.playerDataFolder.listFiles());
 		Bukkit.getScheduler().scheduleAsyncRepeatingTask(this, new Runnable()
 		{
